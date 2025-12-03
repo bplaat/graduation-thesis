@@ -1,0 +1,256 @@
+\section{The Rust programming language}
+
+\begin{multicols*}{2}
+
+Rust is a relative new language which started as a personal project in 2006 by a Mozilla research employee that wanted to create a safer systems programming language. It's first release was published in 2015.\cite{rust-origin} It is a general purpose systems programming language with many safety features.
+
+Rust can be used to write low level software but can also be used as a high level language. It has many modern language features that are absent in C. Some of these features are also implemented in C++ but they are not required by the compiler, Rust always enforces those safety features.
+
+In this chapter I want to make a case for C-developers why Rust can be a good alternative for your next project and what it can do for you and your workflow.
+
+\subsection{A system programming language}
+Rust can be classified as a systems programming language\cite{rust-wikipedia}, this is important because we need systems programming languages to write the fundamental software in this world, many programs can not rely automatic memory management like a garbage collector and for those situations you need systems programming languages.
+
+The Rust standard library (stdlib) is build modular with three levels distinct feature levels, each level includes everything from the previous level:
+\begin{itemize}[noitemsep]
+    \item \verb|core|: All features that can be implemented without memory allocation
+    \item \verb|alloc|: All features that can be implemented with memory allocation but without a full blow operating system
+    \item \verb|std|: All features that depend on a POSIX-like environment
+\end{itemize}
+
+So we can develop Rust software that only uses those \verb|core| features. We can specify that our Rust crate (package) do not uses the stdlib with the \verb|#![no_std]| crate level attribute.
+
+\subsection{Powerful language features}
+Rust has many modern language features that can improve your development experience. Most of the features can also be reproduced in the C programming language but this requires much more code and sometimes weird hacks from the preprocessor to accomplish it. The Rust code is almost always cleaner and more concise.
+
+\subsubsection{Struct implementations}
+In Rust we can create structs just like C, but we can add an implementation for that struct with some functions. When you create a instance of that struct you can call the functions from the implementation. So we can declare a \verb|Person| struct:
+\begin{minted}[fontsize=\small]{rust}
+struct Person {
+  name: String,
+  age: i32
+}
+\end{minted}
+
+Then we give it an implementation that can contain some functions. We declare a \verb|greet| function that prints some text about the \verb|Person|:
+\begin{minted}[fontsize=\small]{rust}
+impl Person {
+  fn greet(&self) {
+    println!("My name is {} and I'm \
+      {} years old!", self.name, self.age);
+  }
+}
+\end{minted}
+
+Then we can initialize a \verb|Person| struct and call the \verb|greet| function, this will print the \verb|Person| info to \verb|stdout|:
+\begin{minted}[fontsize=\small]{rust}
+let person = Person {
+  name: String::from("Bastiaan"),
+  age: 20
+};
+person.greet();
+\end{minted}
+
+\subsubsection{Struct traits}
+In Rust you can create an trait that contains function declerations that can be implemented for a struct. This works a lot like interfaces in other languages. The Rust standard library contains a lot of standard traits. One of them is the \verb|ToString| trait. This trait is called when an object is converted to a string, the implementation is defined as:
+\begin{minted}[fontsize=\small]{rust}
+trait ToString {
+  fn to_string(&self) -> String;
+}
+\end{minted}
+
+We can implement this trait with another implementation on our \verb|Person| struct. You may see that the last line does not contain a \verb|return| statement this is correct because the last statement in a Rust block is always returned when a return value is expected:
+\begin{minted}[fontsize=\small]{rust}
+impl ToString for Person {
+  fn to_string(&self) -> String {
+    String::format("My name is {} and I'm \
+      {} years old!", self.name, self.age)
+  }
+}
+\end{minted}
+
+Now that we have implemented this trait we can convert our struct to a string seamlessly. This system gives you a way to make interfaces and implemented them on your structs. You can use this to create patterns that look like Object Oriented programming. But you need to realize that Rust is composition based and not inheritance based\cite{rust-composition}.
+
+\subsubsection{Generic types}
+Rust also has generic types that you can use with structs, enums and functions. In this example we create a maximum function that returns the max value of the input list. The value of the list needs to implement the \href{https://doc.rust-lang.org/std/cmp/trait.PartialOrd.html}{PartialOrd} trait, this trait implements the enforces that the comparison operators are available, otherwise we get an compile time error:
+\begin{minted}[fontsize=\small]{rust}
+fn max<T: PartialOrd>(list: &[T]) -> &T {
+  let mut max = &list[0];
+  for item in &list[1..] {
+    if item > max {
+      max = item;
+    }
+  }
+  max
+}
+\end{minted}
+
+\subsubsection{Enum values}
+Enum types can contain values per type. This reduces code and makes it more readable. In C this can be achieved by a struct that has a type enum and a union with values. This system is very powerful and used a lot across the language and standard library. There is an optional value generic enum called \href{https://doc.rust-lang.org/stable/std/option/enum.Option.html}{Option} that is defined as:
+\begin{minted}[fontsize=\small]{rust}
+enum Option<T> {
+  None,
+  Some(T),
+}
+\end{minted}
+
+There are no exceptions in Rust, all errors are returned almost always with the \href{https://doc.rust-lang.org/std/result/}{Result} generic enum. This enum is defined as:
+\begin{minted}[fontsize=\small]{rust}
+enum Result<T, E> {
+  Ok(T),
+  Err(E),
+}
+\end{minted}
+With generics and enum values you can create a lot of powerful type combinations that are used across the language.
+
+\subsubsection{Match statement}
+With the \verb|match| statement you can read and process enum values. The \verb|File::open| function in the standard library returns a \verb|Result| with a \verb|File| or an error:
+\begin{minted}[fontsize=\small]{rust}
+let file = match File::open("test.txt") {
+  Ok(file) => file,
+  Err(error) => panic!("Error opening file"),
+};
+\end{minted}
+As you can see the match also returns a value that is put into \verb|file|, but when we get an error we \verb|panic| this prints some text to \verb|stderr| and calls the \verb|panic_handler| function.
+
+\subsubsection{Closures}
+The language also supports closures (inline functions that are the arguments of other functions). This is a very powerful system that allows you to write code in a more functional way. For example you could map a Rust \verb|Vec| (dynamic list) to different values:
+\begin{minted}[fontsize=\small]{rust}
+let numbers: Vec<i32> = vec![1, 2, 3];
+let doubled = list.iter().map(|x| x * 2).collect();
+\end{minted}
+
+All these language features give you the tools to write nice modern code that is safe and concise in comparison with C. When you are a experienced C developer many features in this list will seem unnecessary but I guaranty that when you start using them you will not want to go back.
+
+\subsection{Optimizing compilers}
+Compilers for low level languages output machine code instructions directly. A compiler needs to optimize its assembly output to achieve the best performance. This is very important because every instruction that is eliminated reduces code size and improves almost always program speed. This optimization work is quite difficult and requires a large developer team to pull this off.
+
+There are right now only three widely used optimizing compiler tool-chains for the C and C++ language: GCC, LLVM and MSVC\cite{compiler-comparison}. The Rust compiler uses the LLVM backend to produce its assembly so it is also optimized.
+
+To check if Rust and LLVM are optimized enough I have compiled a basic recursive Fibonacci sequence function in C and Rust to x86-64 assembly:
+\begin{minted}[fontsize=\small]{c}
+#include <stdint.h>
+int32_t fib(int32_t n) {
+  if (n <= 1) return n;
+  return fib(n - 1) + fib(n - 2);
+}
+\end{minted}
+
+The Rust program is almost the same the only difference is that in Rust the last statement of a function is also its return statement so the whole if else block is a return statement:
+\begin{minted}[fontsize=\small]{rust}
+pub fn fib(n: i32) -> i32 {
+  if n <= 1 {
+    n
+  } else {
+    fib(n - 1) + fib(n - 2)
+  }
+}
+\end{minted}
+
+I've compiled the C program with the \href{https://godbolt.org/z/vPrKG1z8r}{latest Clang  15.0} and with the \href{https://godbolt.org/z/8avqxeGdx}{latest Rust compiler 1.67.0}. Because the Rust compiler uses the LLVM backend the assembly x86\_64 output is mostly the same:
+\begin{multicols}{2}
+
+\begin{minted}[fontsize=\small]{asm}
+; C (Clang 15.0)
+fib:
+    push rbp
+    push rbx
+    push rax
+    mov ebx, edi
+    xor ebp, ebp
+.LBB0_1:
+    cmp ebx, 2
+    jl .LBB0_3
+    lea edi, [rbx - 1]
+    call fib
+    add ebp, eax
+    add ebx, -2
+    jmp .LBB0_1
+.LBB0_3:
+    add ebx, ebp
+    mov eax, ebx
+    add rsp, 8
+    pop rbx
+    pop rbp
+    ret
+\end{minted}
+
+\begin{minted}[fontsize=\small]{asm}
+; Rust (Rustc 1.67.0)
+fib:
+    push rbp
+    push r14
+    push rbx
+    mov ebx, edi
+    xor ebp, ebp
+    mov r14, [rel fib]
+.LBB0_1:
+    cmp ebx, 2
+    jl .LBB0_3
+    lea edi, [rbx - 1]
+    call r14
+    add ebp, eax
+    add ebx, -2
+    jmp .LBB0_1
+.LBB0_3:
+    add ebx, ebp
+    mov eax, ebx
+    pop rbx
+    pop r14
+    pop rbp
+    ret
+\end{minted}
+
+\end{multicols}
+
+Because both languages use the LLVM backend you can see many similarities between the two programs. The only real difference is that in Rust the pointer to \verb|fib| is precalculated and put in register \verb|r14| and then we call the function in that register.
+
+\subsection{Memory safety is important}
+One of the features of using Rust is its strict memory safety features. The Chromium developers found that roughly 70\% of all there security leaks are caused by memory related issues\cite{bugs-article}. So by fixing memory related bugs you will improve the security in your software.
+
+\subsubsection{Immutability by default}
+In Rust all created variables are immutable by default you will need to add the \verb|mut| keyword to make a variable mutable. This applies to all data types in the language so also for generic containers like \verb|Vec| and references:
+\begin{minted}[fontsize=\small]{rust}
+let x = 10;
+x = 5; // This won't work
+let mut y = 10;
+y = 5; // This will work
+\end{minted}
+
+By making all variables by default immutable Rust forces you to think if a data type will be changed in the future. You reduce here unexpected changes of values and you can easily enforce stricter move and copy operations on your variables.
+
+\subsubsection{Ownership}
+One unique feature of Rust is that every value has a unique owner, there can only be one owner at a time. In this example \verb|a| owns the heap allocated string but it this copied to \verb|b| so now \verb|a| can not be used:
+\begin{minted}[fontsize=\small]{rust}
+let a = String::from("Hello"); // a owns the String
+let b = a; // a no longer owns the String,
+           // now b is the new owner
+\end{minted}
+
+\subsubsection{Smart pointers}
+You can use the Rust stdlib to allocate objects on the heap with the \verb|Box| container. In Rust all \verb|Box| objects are in principal smart pointers because they are dropped when they go out of scope. In this example we create a Point struct on the heap:
+\begin{minted}[fontsize=\small]{rust}
+struct Point(i32, i32);
+fn main() {
+    let _point = Box::new(Point {10, 20});
+    // Point is dropped because out of scope
+}
+\end{minted}
+
+This program won't result in a memory leak because point is automatically freed when the \verb|main| function is returned. No garbage collection is used, a drop function call is added by the compiler at the end of the \verb|main| function.
+
+\subsection{Installing the Rust toolchain}
+Installing the Rust compiler toolchain is a lot more easier then installing GCC or Clang most of the time. There is just one cross platform installer called rustup\cite{rust-rustup}. This installer installs the latest Rust compiler and other tools and adds them directly to your \verb|$PATH|. By default rustup only installs the toolchain of your processor architecture, when you are on a x86\_64 laptop you will download the x86\_64 Rust compiler and stdlib. But you can also download any other target architecture. With this feature you can easily cross-compile your Rust code to different targets.
+
+\subsection{Cargo the Rust package manager}
+Rust has a package distribution and build system called \href{https://doc.rust-lang.org/cargo/}{Cargo}. This is the de facto standard\cite{rust-cargo} for building and packaging of Rust packages called crates. This makes it very easy to import other packages and encourages code reduce. Cargo is also automatically installed if you use rustup. Cargo provides Rust developer with easy access to a lot of different crates but that convenience also results in very large dependency trees can which balloon quite hard if you import a large popular package like: \href{https://crates.io/crates/tokio}{tokio}, \href{https://crates.io/crates/hyper}{hyper} or \href{https://crates.io/crates/rocket}{rocket-rs}.
+
+Because the C and C++ languages are quite old those languages do not have a default package system. This makes it more difficult to import other packages but steers developers to import less dependencies and implement more functionality by them self. So this steers these developers to keep the dependency tree lower than in comparable Rust projects.
+
+\subsection{Rust on embedded}
+Rust can be used on embedded platforms without standard library with the \verb|no-std| mode\cite{rust-no-std}, we can still use the \verb|core| part of the stdlib. We can not use the full Rust stdlib becomes it needs system resources that microcontrollers in general do not have like an full blown OS with file system, heap allocated memory and exceptions traps. With rustup and cargo you can easily configure and cross compile your project to a different architecture other then your host architecture. With these tools you can create flat binaries for your microcontroller flash. Almost always your Rust code needs a startup code / minimal runtime to load your \verb|.data| section that is filled with all the program globals and other read only program data into RAM before the program starts. This startup code is packaged into different crates for different architectures: \href{https://github.com/rust-embedded/cortex-m/tree/master/cortex-m-rt}{cortex-m-rt}, \href{https://github.com/rust-embedded/riscv-rt}{riscv-rt}.
+
+\subsection{Learning Rust resources}
+Learning Rust can be hard, it is quite a complicated language with a lot of specific syntax and rules but the resources online are very good. For every newcomer, the online \href{https://doc.rust-lang.org/book/}{Rust book} is a very good introduction to the language. The \href{https://doc.rust-lang.org/core/}{core} and \href{https://doc.rust-lang.org/std/}{standard library} have good auto generated documentation pages online. And when you want to learn more about the inner workings of the Rust compiler there is the \href{https://doc.rust-lang.org/rustc/index.html}{Rustc Book}.
+
+\end{multicols*}

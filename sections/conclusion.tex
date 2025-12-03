@@ -1,0 +1,34 @@
+\section{Conclusion and recommendations}
+
+\begin{multicols*}{2}
+
+During my internship at Technolution, I explored various async Rust frameworks in search of the most suitable one. Along this search, I developed my self in Rust programming and its applications in embedded development. My prior understanding of RISC-V and processor architecture was limited, but now I have gained substantial knowledge about the interrupt systems within a RISC-V core.
+
+\subsection{Choosing Embassy}
+I have researched four different Rust async frameworks. The \verb|Embassy| framework was by far the most suited for the job because it is supported by the largest embedded Rust community. The code base of \verb|Embassy| is modular so you can pick the crates you need and nothing more.
+
+\subsection{Porting to Frenox}
+After choosing \verb|Embassy| I worked on a port to get it working on the Frenox RISC-V platform. First I worked with the company provided RISC-V emulator. Then I got my code working on the real hardware FPGA. Besides getting the program to boot, I also wrote some simple device drivers for the UART, timers and interrupt controllers.
+
+\subsection{Weather station demo}
+To showcase the combined work of the port I created a small weather station like application that uses the Frenox FPGA to gather measurements and sends them to a connected laptop where it is displayed in some live charts.
+
+\subsection{Recommendations}
+In the end I succeeded with porting the basics of the \verb|Embassy| framework to the Frenox  platform. For Technolution to continue their work with the research and development of Rust embedded development I have a few recommendations.
+
+\subsubsection{Continue with Rust}
+In my journey to learn Rust I was pleasantly surprised by the power of the programming language in comparison to C. Even if you forget all the memory safety features that it provides. It still provides a nice development experience with language features like: enum value types, generics, closures and iterators. Some of these features can also be found in C++. But Rust enforces many memory safety features that are not possible in C++.
+
+So I recommend that Technolution continues to use Rust where it is appropriate for extra security and in the long run better developer speed. In the short turn the development speed will suffer greatly but it is worth the learning curve.
+
+Rust can also be used in more high level applications like the writing of REST API's or even Web UI with the power of WebAssembly. So it is a very flexible language that can be used in various ways.
+
+\subsubsection{Use Rust async where suitable}
+Rust async gives benefits over the use of full blown RTOS, it is much simpler in design and do not require a MMU. Because of the simple task switching systems it can easily be ported to new processor architectures or platforms.
+
+When precise and safe scheduling of numerous tasks or threads is essential, an RTOS proves to be more suitable. However, in scenarios where small self written tasks need to yield to one another, an async framework can be a good alternative.
+
+\subsubsection{Use Embassy where needed}
+Of all the async frameworks tests by my internship \verb|Embassy| was the most compelling. So I recommend that Technolution will continue their use of \verb|Embassy| for projects and that they continue development of the \verb|embassy-frenox| crate.
+
+\end{multicols*}

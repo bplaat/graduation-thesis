@@ -1,0 +1,272 @@
+\section{Porting async framework}
+
+\begin{multicols*}{2}
+
+The conclusion of my research to different Rust async frameworks concluded with the \verb|Embassy| framework is the right choice for most embedded async Rust development. Now I need to get \verb|Embassy| working in the Frenox emulator and after that on the real hardware FPGA.
+
+\subsection{RISC-V startup}
+Before I can run an \verb|Embassy| hello world program I need to add RISC-V boot capabilities to it. Lucky for us \verb|Embassy| already supports booting from a generic \verb|RV32I| device. This saved me a lot of time because I could fully focus on the Frenox specific devices instead of doing the hard part of getting \verb|Embassy| booting on a RISC-V target.
+
+The framework also uses the same \verb|riscv| and \verb|riscv-rt| crates that I used for bare metal Rust RISC-V development so the startup code of most Frenox programs is identical. This shows once again the power of a build in package manager that allows for easy code reuse.
+
+\subsection{Critical selection}
+There was one issue, when I want to link my final binary the linker fails to find some symbols. That is because \verb|Embassy| expects an implementation of the \verb|critical_section| crate. This crate provides an standard interface of running a closure with interrupts turned of. This is needed when we change CSR for example because if there were to happen an interrupt at the moment that we were writing to some CSR the processor could go in a broken state.
+
+On a multi threaded processor this can be quite complicated because than we also need to halt the other hardware threads but because the Frenox RISC-V core is single threaded we can just disable interrupts if we didn't do that already.
+
+First we create a empty struct with the \verb|set_impl| macro, we register it to the critical section crate:
+\begin{minted}[fontsize=\small]{rust}
+struct CriticalSection;
+critical_section::set_impl!(CriticalSection);
+\end{minted}
+
+Then in the \verb|critical_section::Impl| we implement two functions \verb|acquire| and \verb|release|. The acquire function disables the \verb|mie| bit in \verb|mstatus| and reads the old mstatus value. We check if interrupts were already disabled and return that. The \verb|RawRestoreState| value is just a \verb|bool| in this case.
+\begin{minted}[fontsize=\small]{rust}
+const MSTATUS_MIE: u32 = 1 << 3;
+unsafe fn acquire() -> RawRestoreState {
+  let mut old_mstatus: u32;
+  let mstatus_mie_clear_mask: u32 = MSTATUS_MIE;
+  core::arch::asm!("csrrc {0}, mstatus, {1}",
+    out(reg) old_mstatus,
+    in(reg) mstatus_mie_clear_mask);
+  (old_mstatus & MSTATUS_MIE) == MSTATUS_MIE
+}
+\end{minted}
+
+The \verb|release| functions just enables interrupts when the interrupts where really disabled in \verb|acquire|:
+\begin{minted}[fontsize=\small]{rust}
+unsafe fn release(token: RawRestoreState) {
+  if token {
+    riscv::register::mstatus::set_mie();
+  }
+}
+\end{minted}
+
+This pattern of an empty struct with an impl is used a lot of times in the Rust ecosystem. It is a clean and powerful way to implement interfaces that a library needs.
+
+\subsection{Embassy peripherals}
+The \verb|Embassy| framework offers interfaces that utilize various peripherals, such as Timers, UART, Ethernet, and USB devices. The implementation process is similar to how you handle critical selections. You provide an implementation for a struct and register that struct with a specific library using a macro. This allows for integration and usage of the mentioned peripherals within the \verb|Embassy| framework.
+
+During my internship, I decided to focus on implementing timers, UART, and Ethernet functionalities. These particular devices were chosen because they offered excellent opportunities to showcase the impressive capabilities of the Frenox processor platform through a demo application.
+
+\subsection{Frenox UART}
+The Frenox processor features a straightforward UART device that can be accessed through memory-mapped registers. The hardware interface includes a data register for writing bytes and several status registers to inquire the state of the internal FIFO buffer. Here is a C struct representation of the hardware interface's memory layout:
+\begin{minted}[fontsize=\small]{c}
+#include <stdint.h>
+struct frenox_uart {
+  // ...
+  uint32_t tx_data;
+  uint32_t tx_status;
+  uint32_t tx_count;
+  uint32_t tx_free;
+  // ...
+};
+\end{minted}
+
+Using this memory interface, we can create a basic Rust function called print that writes each ASCII byte of a given string to the \verb|tx_data| register. The \verb|tx_free| register indicates the number of available bytes in the FIFO buffer. Therefore, the following code waits when the FIFO buffer is full:
+\begin{minted}[fontsize=\small]{rust}
+fn print(bytes: &[u8]) {
+  let tx_data = (0x3000 + 0x10) as *mut u32;
+  let tx_free = (0x3000 + 0x1c) as *mut u32;
+  static mut SPACE: u32 = 0;
+  for byte in bytes {
+    unsafe {
+      while SPACE < 1 {
+        SPACE = *tx_free;
+      }
+      *tx_data = *byte as u32;
+      SPACE -= 1;
+    }
+  }
+}
+\end{minted}
+
+This is all we need to write characters to the UART, in the Frenox emulator everything written to \verb|tx_data| is directly written to \verb|stdout| so we can see it in the console.
+
+\subsection{Logging libraries}
+With the \verb|print| function we can just print already made strings but almost always we want to format some data and than print it out. The C stdlib has the \verb|printf| functions to do that. There are different formatting logger libraries available for Rust and I took a little detour to find the best one for our usage.
+
+\subsubsection{Core Format}
+The Rust core lib has a \verb|Formatter| interface, we can use this to print formatted text. It works great because it is the same formatter that is used when you build Rust programs for you desktop. You have to implement the \verb|core::fmt::Write| trait on a struct:
+\begin{minted}[fontsize=\small]{rust}
+trait core::fmt::Write {
+  fn write_str(&mut self, string: &str) ->
+    core::fmt::Result;
+}
+\end{minted}
+
+Then you can use that struct with the \verb|write| macro to log formatted text to our UART:
+\begin{minted}[fontsize=\small]{rust}
+let name = "Frenox";
+_ = write!(&mut Logger, "Hello {}!\r\n", name);
+\end{minted}
+
+The only downside of using the core format is that is quite large and not optimized for embedded use cases.
+
+\subsubsection{Ufmt}
+A great replacement for the core format is the ufmt library\cite{porting-ufmt}. This library is a smaller replacement of the core formatter and better suited for embedded use cases. They do not support all of the features of the \verb|core| formatter but we were not using them any ways. You have to implement the \verb|ufmt::uWrite| trait on a struct:
+\begin{minted}[fontsize=\small]{rust}
+trait ufmt::uWrite {
+  type Error;
+  fn write_str(&mut self, s: &str) ->
+    Result<(), Self::Error>;
+}
+\end{minted}
+
+Then you can use that struct with the \verb|uwrite| macro to log formatted text to our UART:
+\begin{minted}[fontsize=\small]{rust}
+let name = "Frenox";
+_ = uwrite!(&mut Logger, "Hello {}!\r\n", name);
+\end{minted}
+
+\subsubsection{Defmt}
+I recently examined the defmt logging library\cite{porting-defmt} as last. It is currently the favored choice for logging in embedded development using Rust. Additionally, \verb|Embassy| incorporates built-in support for defmt.
+
+Unlike other logging libraries, this particular logging library distinguishes itself by not performing formatting directly on the microcontroller device. Instead, it transmits a specially encoded binary message via the UART, which needs to be decoded on the receiving side of the UART. This approach is clever because formatting can be computationally intensive, and the receiving processor is typically a more powerful computer compared to the microcontroller that transmits the data. By offloading the formatting task to the receiving end, the library optimizes the resource usage on the microcontroller.
+
+The drawback of this system is that it requires piping the output to a separate decoder program. For instance, when using defmt with the Frenox emulator, I use the following command:
+\begin{minted}[fontsize=\small]{sh}
+$ fremu $@ fremu-e.dtb | defmt-print -e $@
+\end{minted}
+
+Indeed, while it may introduce some complexity in reading the UART output of a microcontroller, this approach significantly improves performance and reduces the size binary.
+
+\subsubsection{Comparing them}
+In order to compare various logging frameworks, I developed a small test program that logs specific information. Afterwards, I conducted a comparison of the resulting application binary sizes, all the libraries perform well enough in the speed category so I did fined those findings useful. This are the results:
+
+\begin{tabular}{|c|c|c|}
+\hline
+\textbf{Name} & \textbf{Size} & \textbf{Requires decoder} \\
+\hline
+Core Format & 3924 bytes & \textbf{No} \\
+Ufmt & 1316 bytes & \textbf{No} \\
+Defmt & \textbf{944 bytes} & Yes \\
+\hline
+\end{tabular}
+
+Ultimately, I decided to choose the \verb|ufmt| logging framework. It stood out as a favorable choice due to its ease of use and the absence of any external decoding tools requirement.
+
+\subsection{Frenox PAC}
+In the previous \verb|print| function we used direct addresses to write to the hardware registers of the Frenox UART. This is simple but has a major drawback, not all Frenox devices have the same memory mapping so sometimes the UART will be located on a different address. Also all those raw hex constants are not that readable. That is why we want to create a Peripheral Access Crate (PAC). This generated Rust crate contains Rust code interfaces for our memory mapped hardware registers.
+
+Technolution already provides \verb|.svd| XML files that contains the complete hardware register layout. With a \verb|build.rs| file we can provide custom build commands to cargo and we can use the \verb|svd2rust| crate\cite{porting-svd2rust} to convert our XML register specification to a Rust interface:
+\begin{minted}[fontsize=\small]{rust}
+// Read .svd file
+let xml = fs::read_to_string("frenox-fremu.svd")
+  .expect("svd file not found");
+
+// Generate lib.rs
+let mut config = svd2rust::Config::default();
+config.target = svd2rust::Target::RISCV;
+let generation = svd2rust::generate(&xml, &config)
+  .expect("Generation failed");
+fs::write("src/lib.rs", generation.lib_rs)
+  .expect("Could not write 'src/lib.rs'");
+\end{minted}
+
+The generated code will be written to \verb|src/lib.rs|, we can now access the registers with an Rust abstraction interface, to write a byte to \verb|tx_data| will become now:
+\begin{minted}[fontsize=\small]{rust}
+(*frenox_pac::UART_LITE_AXI4L_DTS0::ptr()).
+  tx_data.write(|w| { w.bits('A' as u32) });
+\end{minted}
+
+By using the PAC we can generate a new \verb|.svd| XML register specification file but the Rust interface will be the same, this makes our code more portable.
+
+\subsection{Frenox timer}
+After the booting process and logging, another crucial aspect is having a timer to track time accurately within \verb|Embassy|. This timer is essential for various tasks within the framework. Fortunately, the Frenox platform offers a straightforward real-time clock device that can be controlled through memory-mapped hardware registers. Here is the memory layout for the hardware interface written as a C struct:
+\begin{minted}[fontsize=\small]{c}
+#include <stdint.h>
+struct frenox_rtc {
+  uint32_t time_lo;
+  uint32_t time_hi;
+  uint32_t cmp_lo;
+  uint32_t cmp_hi;
+  uint32_t freq_lo;
+  uint32_t freq_hi;
+};
+\end{minted}
+
+To retrieve the current tick, we can utilize the time low and high registers. The low register increments every second. Combined with the frequency low and high registers we can call calculate the passed time, by reading these registerse:
+\begin{minted}[fontsize=\small]{rust}
+fn now() -> u64 {
+  let hi = (*frenox_pac::FRENOX_RTC_REGS0::ptr())
+    .time_hi.read().bits();
+  let lo = (*frenox_pac::FRENOX_RTC_REGS0::ptr())
+    .time_lo.read().bits();
+  (hi as u64) << 32 | (lo as u64)
+}
+\end{minted}
+
+By writing a desired time value into the compare register, we can set a time target. When the timer reaches this specified time that is set in the compare register, the Frenox timer generates an interrupt. This mechanism allows us to wait until a specific time occurs, enabling precise timing control within the system.
+
+In order to incorporate our timer into \verb|Embassy|, we will need to implement the \verb|embassy_timer::Driver| trait. This trait includes a now function, which retrieves the time since the boot of the machine, as well as other functions for allocating alarms. Alarms are timestamps paired with callback functions that will be executed at designated points in the future. Implementing this trait allows us to integrate our timer functionality seamlessly into the \verb|Embassy| framework.
+\begin{minted}[fontsize=\small]{rust}
+trait Driver {
+  fn now(&self) -> u64;
+
+  unsafe fn allocate_alarm(&self) ->
+    Option<AlarmHandle>;
+
+  fn set_alarm_callback(&self,
+    alarm: AlarmHandle,
+    callback: fn(*mut ()),
+    ctx: *mut ());
+    
+  fn set_alarm(&self,
+    alarm: AlarmHandle,
+    timestamp: u64) -> bool;
+}
+\end{minted}
+
+With this trait implemented all \verb|Embassy| timer features work, so now we can use the \verb|Timer::after| async function to let an async function sleep:
+\begin{minted}[fontsize=\small]{rust}
+Timer::after(Duration::from_millis(200)).await;
+\end{minted}
+
+\subsection{Frenox interrupts}
+Many processors feature interrupt controllers to manage incoming external interrupts. When multiple interrupts occur, they trigger a single software interrupt within the processor. By examining specific registers, we can determine which interrupt has been triggered and subsequently clear it. The Frenox interrupt controller is called the Simple Interrupt Controller (SIC) and its hardware interface is defined as follows:
+\begin{minted}[fontsize=\small]{c}
+#include <stdint.h>
+struct frenox_sic {
+  uint32_t enable[4];
+  uint32_t status[4];
+};
+\end{minted}
+
+Upon receiving an external interrupt, we have the ability to process it and execute the registered callback function associated with that interrupt.
+
+\subsection{Frenox Ethernet}
+Originally I planned to implement a \verb|Embassy| Ethernet device but due to time constraints I was not able to implement it fully. In the future this can be implemented with the \verb|embassy_net_driver::Driver| trait.
+
+\subsection{FPGA differences}
+After successfully implementing and testing all the devices in the Frenox emulator, I proceeded to adapt the code to work on a real FPGA. For my testing purposes, I utilized an \href{https://www.enclustra.com/en/products/fpga-modules/}{Enclustra} Mercury+ AA1 Module connected to an \href{https://www.enclustra.com/en/products/base-boards/mercury-pe1-200-300-400/}{Enclustra Mercury+ PE1 base board}. This FPGA setup provided the necessary hardware platform for validating and evaluating the functionality of the code on physical hardware.
+
+In the \verb|.cargo/config| file, we can specify linker scripts to accommodate the distinct memory maps used by the Frenox emulator and the FPGA. This ensures that the compiled code is properly mapped to the correct memory regions:
+\begin{minted}[fontsize=\small]{toml}
+[target.riscv32i-unknown-none-elf]
+rustflags = [
+  "-C", "link-arg=-Tmemory.x",
+]
+\end{minted}
+
+Then the linker script for the emulator is defined as:
+\begin{minted}[fontsize=\small]{text}
+MEMORY
+{
+  ROM : ORIGIN = 0x80000000, LENGTH = 0x00010000
+  RAM : ORIGIN = 0x84000000, LENGTH = 0x00010000
+}
+\end{minted}
+
+The memory map for the FPGA starts at \verb|0x20000000| so we need to change the linker script to the following:
+\begin{minted}[fontsize=\small]{text}
+MEMORY
+{
+  ROM : ORIGIN = 0x20000000, LENGTH = 0x00010000
+  RAM : ORIGIN = 0x24000000, LENGTH = 0x00010000
+}
+\end{minted}
+
+Many registers also have different locations we can fix that by using an different generated PAC crate. The rest of the code can stay the same the linker and PAC crate will fix all the addresses for us and now the application is ready.
+
+\end{multicols*}

@@ -1,0 +1,131 @@
+\section{RISC-V instruction set architecture}
+
+\begin{multicols*}{2}
+
+After choosing the right async Rust framework, my next task was porting that framework to the RISC-V Frenox platform that Technolution has created. Before delving into the specifics of the porting work, I will provide a brief introduction to the RISC-V platform.
+
+The computer science program at Berkeley University has a long-standing tradition of constructing their own RISC processors\cite{riscv-berkeley}. Starting in 2010, they introduced the RISC-V Instruction Set Architecture (ISA), an open source ISA that enables individuals and companies to develop their own processors\cite{riscv-about}. RISC-V is designed to serve as a open alternative to the dominant x86 and ARM processor architectures. It flexible and can be scaled down to low-end microcontrollers but also be used in high-end laptops and supercomputers. Its goal is to become the universal ISA for all different platforms, that goal is quite ambitious but they make great progress and more and more RISC-V devices are released each year.
+
+\subsection{A modular RISC ISA}
+The RISC-V instruction set architecture is not a single fixed ISA, but rather resembles a customizable menu where one can choose a main course (the word size) and select additional options (extensions) as side dishes. Currently, there are \href{https://en.wikipedia.org/wiki/RISC-V#ISA_base_and_extensions}{four main base instruction sets} available:
+\begin{itemize}[noitemsep]
+    \item \verb|RV32I|: 32-bit base ISA
+    \item \verb|RV32E|: 32-bit base ISA (reduced registers)
+    \item \verb|RV64I|: 64-bit base ISA
+    \item \verb|RV128I|: 128-bit base ISA (unstable)
+\end{itemize}
+
+While the RISC-V architecture offers numerous extensions, many of them are not essential for embedded processors. In the case of embedded RISC-V processors, they typically implement only the following extensions:
+\begin{itemize}[noitemsep]
+    \item \verb|M|: Multiply and division instructions
+    \item \verb|A|: Atomic instructions
+    \item \verb|C|: Compressed base instructions
+\end{itemize}
+
+To describe the complete instruction set of a specific processor, there exists a standardized system for defining its specific ISA name. The ISA name of a CPU is derived by concatenating the base instruction set with all the included extensions. For instance, a basic embedded CPU would be called: \verb|RV32IMAC|.
+
+\subsection{Clean design \& standard ABI}
+In order to have full control over the FPGA, Technolution decided to develop their own processor. They opted for the RISC-V architecture because it is open-source and clean ISA with a well-established software ecosystem.
+
+It features a streamlined architecture that incorporates 31 integer registers available for use (see table below). Each register possesses a name and serves a unique purpose. Notably, the first register is hardwired to zero. To illustrate the contrast between RISC-V and x86\_64, here's a concise C example function that performs a fused multiply-add operation:
+\begin{minted}[fontsize=\small]{c}
+#include <stdint.h>
+int32_t fma(int32_t a, int32_t b, int32_t c) {
+  return (a * b) + c;
+}
+\end{minted}
+
+Comparing the compiled assembly code for x86\_64 and RISC-V, the RISC-V assembler appears cleaner. In RISC-V, the function arguments are passed in registers, such as \verb|a0|, \verb|a1| and \verb|a2|. To comprehend the x86\_64 function, familiarity with the \href{https://en.wikipedia.org/wiki/X86_calling_conventions#System_V_AMD64_ABI}{System-V Application Binary Interface (ABI)} is required. According to this ABI, the function arguments are passed in the registers: \verb|rdi|, \verb|rsi| and \verb|rdx|.
+
+\begin{multicols}{2}
+
+\begin{minted}[fontsize=\small]{asm}
+; x86_64
+fma:
+    imul edi, esi
+    lea eax, [rdi + rdx]
+    ret
+\end{minted}
+
+\begin{minted}[fontsize=\small]{asm}
+; RISC-V
+fma:
+    mul a0, a1, a0
+    add a0, a0, a2
+    ret
+\end{minted}
+
+\end{multicols}
+
+The RISC-V architecture integer registers:
+
+\begin{tabular}{|c|c|c|}
+\hline
+\textbf{Register} & \textbf{Name} & \textbf{Meaning} \\
+\hline
+x0 & zero & Hardwired zero \\
+x1 & ra & Return address \\
+x2 & sp & Stack pointer \\
+x3 & gp & Global pointer \\
+x4 & tp & Thread pointer \\
+x5-x7 & t0-t2 & Temporary registers \\
+x8 & s0/fp & Saved register / Frame pointer \\
+x9 & s1 & Saved register \\
+x10-x11 & a0-a1 & Function arguments / Return values \\
+x12-x17 & a2-a7 & Function arguments \\
+x18-x27 & s2-s11 & Saved registers \\
+x28-x31 & t3-t6 & Temporary registers \\
+\hline
+\end{tabular}
+
+\subsection{CSR control registers}
+In addition to its integer registers, RISC-V also includes a set of \href{https://www.five-embeddev.com/riscv-isa-manual/latest/priv-csrs.html#chap:priv-csrs}{CSR (Control and Status Register) registers}. These registers are exclusively accessible in protected mode and provide control over various aspects of the processor. However, in the case of embedded RISC-V processors, which does not implement different permission levels, all code runs in machine mode. Consequently, you can access the CSR registers at all times.
+
+The \href{https://www.five-embeddev.com/riscv-isa-manual/latest/machine.html#machine-status-registers-mstatus-and-mstatush}{\texttt{mstatus} register} is one of the most important CSRs it has many bits that control different things in the processor. One of the most important bits is the \verb|mie| bit, this bits enables or disables interrupts globally. The \href{https://www.five-embeddev.com/riscv-isa-manual/latest/machine.html#machine-interrupt-registers-mip-and-mie}{\texttt{mmie} CSR} includes components that facilitate the activation and deactivation of particular interrupts such as user interrupts, external interrupts, and internal timer interrupts.
+
+To enable interrupts globally we need to set the \verb|mie| bit in the \verb|mstatus| register by using the \verb|csrsi| instruction for the Atomic extension. Without the Atomic extension we can not access the CSR's:
+\begin{minted}[fontsize=\small]{asm}
+    li t0, 1 << 3
+    csrsi mstatus, t0
+\end{minted}
+
+Because the \verb|mie| bit is the third bit in the \verb|mstatus| register, we need to perform a bitwise OR operation with the value \verb|1 << 3 = 8|. 
+
+\subsection{Memory based I/O}
+In RISC-V processors, input/output (I/O) operations that involve external devices are typically memory-based. This allows for a single interface where you can communicate with peripherals. There are no special instructions for I/O operations, device registers are mapped into the processor's memory address space.
+
+To communicate with these devices the processor reads and writes to these special address locations and because the devices are connected to the main processor bus. The desired I/O action is performed. This design choice allows for easier integration of new devices, because they can just register them self at a different address in memory space. Because only one address space is used the overall design of the processor is kept simple and all the instructions can access those memory locations.
+
+\subsection{Rust and RISC-V}
+As the backend of the Rust compiler is LLVM, generating RISC-V code is seamlessly supported. To compile Rust code for RISC-V, all that is required is downloading the appropriate processor target using the "rustup" tool:
+
+\begin{minted}[fontsize=\small]{sh}
+$ rustup install riscv32imac-unknown-none-elf
+\end{minted}
+
+There are several crates made for quick and easy Rust development on generic RISC-V microcontroller platforms. For instance, the \href{https://github.com/rust-embedded/riscv}{\texttt{riscv}} crate offers macros specifically designed to generate RISC-V instructions, enabling streamlined programming for this architecture. Additionally, the \href{https://github.com/rust-embedded/riscv-rt}{\texttt{riscv-rt}} crate provides essential startup code responsible for initializing the processor, copying the \verb|.data| section into memory and that jumping to your \verb|main| function. These crates simplify the process of developing and deploying Rust applications on RISC-V microcontrollers.
+
+\subsection{The Frenox platform}
+The Frenox is quite special that it has the ISA: \verb|RV32IMA|. It has atomics and multiplier but it doesn't have compressed instructions. According to one of the processor designers Ing. Sijmen Woutersen, they have made the decision not to support compressed instructions on their Field-Programmable Gate Array (FPGA) due to concerns about the impact on the decode part of the pipeline. The inclusion of compressed instructions would have led to a slowdown in the decoding process, potentially affecting the processors pipeline.
+
+The \verb|riscv32ima| target does not exists so we use the \verb|riscv32i| target with some compiler flags in \verb|.cargo/config| to enable those extensions again:
+\begin{minted}[fontsize=\small]{toml}
+[target.riscv32i-unknown-none-elf]
+rustflags = [
+  "-C", "target-feature=+m",
+  "-C", "target-feature=+a",
+]
+\end{minted}
+
+With these extra compiler flags we can compile code for the Frenox that uses the right processor features.
+
+\subsection{Support and future}
+A lot of important software already supports RISC-V. The two most popular open source compiler toolchains \href{https://gcc.gnu.org/backends.html}{GCC} and \href{https://llvm.org/doxygen/Triple_8h_source.html}{LLVM} can generate RISC-V code. There optimising abilities on RISC-V are quite good but not on the level as x86\_64 and ARM64. The Linux kernel supports RISC-V fully\cite{riscv-linux}, not all device drivers work obviously but you can build and run the Linux kernel fine on a generic RISC-V target that has an interrupt and memory controller. Technolution also uses Linux with some Frenox builds.
+
+More and more companies are choosing RISC-V over other ISAs because it is straightforward, efficient, speedy, and cost-free. However, established device families like x86 and ARM will likely continue using their own ISAs due to their large software foundations. Nonetheless, there are instances where a specific platform can change its architecture, as seen in Apple's recent switch from Intel's x86\_64 processors to their own ARM64 processors in the Mac lineup. This example demonstrates that even well-known platforms can adapt their underlying technology for various reasons.
+
+I predict that China will emerge as a major adopter of RISC-V in the future\cite{riscv-china}. China's pursuit of independence from Western intellectual property, such as x86 and ARM, has led to significant investments in the research and design of RISC-V processors. Within the next 5 to 10 years, it is likely that a substantial number of new Chinese devices will feature powerful RISC-V cores. The fact that Google is porting Android to RISC-V\cite{riscv-android} further supports the potential for RISC-V-based smartphones in the near future. This transition could also have impact on the microcontroller market, many cheap Chinese manufacturers who currently rely on AVR, ARM, and Tensilica will adopt RISC-V\cite{riscv-esp32} because RISC-V would offer better optimized compiler toolchains and mostly free licensing.
+
+In conclusion, the future of RISC-V appears promising, with an increasing number of devices embracing this architecture. Its growth suggests that RISC-V will continue to gain support, potentially posing a challenge to the dominance of x86 and ARM.
+
+\end{multicols*}

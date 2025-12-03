@@ -1,0 +1,24 @@
+\section{Company \& project background}
+
+\begin{multicols*}{2}
+
+I did my graduation internship at the company Technolution. They are developing software and hardware solutions for a wide variety of customers\cite{technolution}. For most of their clients they develop custom solutions and to some others they sell already made Intellectual Property. My research project was conducted inside the company's High Assurance (HA) business unit. The clients of HA solutions need 99.9\% up-time, dedicated tools that they can guarantee that work stable. Some clients are Rijkswaterstaat and The Dutch Ministry of Defense and the Dutch National Communications Security Agency (AIVD)\cite{technolution-prime}.
+
+\subsection{How I got here}
+You may wonder how did I ended up here? Well, in my search for my third year internship I came across Technolution. But for some other circumstance I eventually chose for a different company to do my internship with. Technolution assured me that when I was looking for a graduation internship I always have the possibility to reach out and so I did. They gave my a choice between multiple projects. I choose the async Rust framework on RISC-V project because I was very curious about learning the Rust programming language. I know it existed but I never really got my hands dirty with it so this was the perfect opportunity. I also have some experience with RISC-V Instruction Set Architecture (ISA) because I am very interested in computer design, as a side project I have developed my own 8-bit processor\cite{bplaat-neva-processor}. I love to read about old obscure instruction sets like \href{https://en.wikipedia.org/wiki/MOS_Technology_6502}{MOS 6502}, \href{https://en.wikipedia.org/wiki/Zilog_Z80}{Zilog Z80}, \href{https://en.wikipedia.org/wiki/Motorola_68000}{Motorola 68000} and \href{https://en.wikipedia.org/wiki/Intel_8086}{Intel 8086}. So this project seemed the right fit for me.
+
+\subsection{Project background}
+Inside the High Assurance business unit of Technolution they strive for solutions where they can ship their high assurance claims. Most of the software they write is running on embedded systems which are hardware resource constraint. So they used to write these software in C because it is the main language for most embedded toolchains. But lately they are moving to a more Rust centric approach this enables many improvements over C. In the next chapter I am going in more detail about this.
+
+They also have developed their one computer platform called the Frenox. This is a RISC-V platform that they have made in house\cite{technolution-frenox}. In the RISC-V chapter you will read more information about this. They use this self developed platform and the Rust toolchain to ensure that their high assurance goals of product safety are better med than when they were using C and a ARM Cortex platform for example.
+
+\subsection{Company supervisors}
+For my graduation internship I mostly worked alone at the office. I was assisted by two company supervisors that guided me through my internship. They were Ing. Harry van Engelen and Ing. Roy Buitenhuis. Harry helped me mostly with the project management side of the internship. And Roy helped mostly with the technical side of the internship, he has a wide understanding of the Rust programming language and how it can be applied on a embedded environment. So for most of my programming challenges with Rust and the Frenox platform I went to him. I am very grateful that they have guided my through my internship, so I want to thank them for their guidance and persistence with me.
+
+\subsection{Why they use Rust}
+Technolution mostly uses Rust for their High Assurance projects. Previously these projects where mostly programmed using the C programming language. They are moving to Rust because it gives the programmer much more certainty about the code they write. Rust provides solid safety features that prevent you from shooting your self in the foot that C happily allows you to do.\cite{rust-safer} Rust is also a more modern language\cite{rust-modern}, for example it has generic types that reduce the amount of code you need to write in comparison to C.
+
+\subsection{The research subject}
+Technolution is using Rust more and more. You can use Rust with an RTOS to create multiple threads but sometimes you want something leaner. That is where Rust async comes in the picture. I did my research about the different async frameworks that are available for embedded platforms. By looking which one is the right fit for Technolution's needs and their Frenox platform, and to port eventually that framework to the Frenox hardware platform with their list of needs.
+
+\end{multicols*}

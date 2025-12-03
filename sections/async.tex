@@ -1,0 +1,115 @@
+\section{Async programming in Rust}
+
+\begin{multicols*}{2}
+
+Many times when we write programs we want to do things at the same time. There are different ways to achieve this. You could toggle frequently between different tasks until they are all done without one main scheduler. Or you could create a main task the schedules other child tasks. Inside Rust you could uses these async functions to achieve parallel programming. In this chapter I will dive deeper into the inner workings of this async language feature.
+
+\subsection{Cooperative multitasking}
+When multiple tasks yield control to each other voluntary we call it cooperative multitasking. This is used in many programming languages like Lua co-routines and JavaScript promises. But also in some older operating system schedulers like in Windows before 95 and Classic Mac OS.
+
+It is simple and powerful system but when a task crashes and never gives control back to the scheduler all other tasks wait for ever and the whole system halts. This is a major problem in those old Operating Systems because a crashing program will bring the whole system down. But in a scenario where you write all the tasks, in a safe language like Rust, this model can be quite useful.
+
+\subsection{Preemptive multitasking}
+Another way to handle  multiple tasks at the same time is to have a main task that schedules the other tasks with timers or other performance indicators. Each task gets a amount of time to run and then the control is automatically returned to the main task. When a task crashes this doesn't hang the rest of the system. Almost all modern Operating Systems kernels work in this way.
+
+This method is quite powerful but requires extra hardware like timers and protected execution modes in the processor and in many implementations a memory management unit. Most microcontrollers do not have these features because they are extra bloat on the chip die that could be used for other I/O devices or to make the chip smaller and so cheaper.
+
+\subsection{The Future trait}
+The Rust language has \verb|async| keyword that you can add to functions. Async functions can run along side other async functions with an executor, the executor will toggle between the tasks until they are complete. This works because the compiler transforms the async function to a struct with the functions state that implements the \verb|Future| trait. That trait has a function \verb|poll| that returns a \verb|Poll| state. They are defined like:
+\begin{minted}[fontsize=\small]{rust}
+enum Poll<T> {
+  Ready(T),
+  Pending,
+}
+\end{minted}
+\begin{minted}[fontsize=\small]{rust}
+trait Future {
+  type Output;
+  fn poll(self: Pin<&mut Self>,
+    cx: &mut Context<'_>) -> Poll<Self::Output>;
+}
+\end{minted}
+All Rust async functions are just structs that implements this \verb|Future| trait so that they can be polled by an executor.
+
+\subsection{Async functions}
+The most basic async function returns direct its value:
+\begin{minted}[fontsize=\small]{rust}
+async fn foo() -> i32 {
+  2
+}
+\end{minted}
+
+You can use the \verb|await| keyword to wait for other async functions to complete in your async function:
+\begin{minted}[fontsize=\small]{rust}
+async fn bar() -> i32 {
+  foo().await + 3
+}
+\end{minted}
+
+For example you can create a \verb|sleep| function that waits until the timer counter has elapsed a specified duration:
+\begin{minted}[fontsize=\small]{rust}
+async fn sleep(timer: &Timer, duration: u32) {
+  let start_time = timer.counter();
+  loop {
+    if timer.counter() - start_time > duration {
+      return;
+    }
+    r#yield().await;
+  }
+}
+\end{minted}
+
+Many async frameworks have a \verb|r#yield()| function that always will return the  \verb|Pending| poll state.
+
+\subsection{Executors and interrupts}
+With the functions that return a Future trait we will need a executor to run the tasks. The Rust stdlib provides implementations and interfaces for some general executors, we can not use them directly because they depend on more high level operating system features. We have to create our own executors to achieve async execution on embedded platforms. But we will use the same interface to keep the code familiar with other Rust developers.
+
+The \verb|block_on| function interface in the stdlib runs a single Future until completion and returns its return value. Here is a pseudo code anthology of the working of that function, to keep the working of the functions simple the async waiting processor sleeping mechanism is skipped:
+\begin{minted}[fontsize=\small]{js}
+function block_on(future) {
+  for (;;) {
+    const result = future.poll();
+    if (result.status == Poll.Ready) {
+      return result.value;
+    }
+  }
+}
+\end{minted}
+
+The \verb|join| executor function in the stdlib runs a Future tasks until completion and then returns its result:
+\begin{minted}[fontsize=\small]{js}
+function join(a, b) {
+  let aDone = false, bDone = false;
+  for (;;) {
+    if (a.poll().status == Poll.Ready) {
+      aDone = true;
+    }
+    if (b.poll().status == Poll.Ready) {
+      bDone = true;
+    }
+    if (aDone && bDone) {
+      return;
+    }
+  }
+}
+\end{minted}
+
+And the last common one is \verb|select| which takes also two future tasks until one of them completes then the value is returned:
+\begin{minted}[fontsize=\small]{js}
+function select(a, b) {
+  for (;;) {
+    const aResult = a.poll();
+    if (aResult.status == Poll.Ready) {
+      return aResult.value;
+    }
+    const bResult = b.poll();
+    if (bResult.status == Poll.Ready) {
+      return bResult.value;
+    }
+  }
+}
+\end{minted}
+
+There are also multiple versions available for the \verb|join| and \verb|select| functions with 2, 3, 4, 5 and 6 different async functions. These executors give you the tools to call async functions in non async code. On embedded platforms you mostly have some endlessly running tasks that you what to run async. The \verb|join| function is then mostly the right fit.
+
+\end{multicols*}

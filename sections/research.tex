@@ -1,0 +1,191 @@
+\section{Research async frameworks}
+
+\begin{multicols}{2}
+
+In the first half of my graduation internship I researched the workings of four different Rust async frameworks:
+\begin{itemize}[noitemsep]
+    \item \verb|Embassy|: The most popular async framework for embedded
+    \item \verb|Async-on-Embedded|: A small bundle of async executors for embedded
+    \item \verb|Futures crate|: The default crate that provides executors
+    \item \verb|Self made|: A simple self made async executor framework
+\end{itemize}
+
+I created a test case and implemented that with every different async framework. Then I scored every instance on different metrics to find the best fit for my company. I found that \verb|Embassy| was to best choice but in the meantime I also learned how to create my own "async framework" by writing the Rust async executors described in the previous chapter.
+
+\subsection{Test case}
+I decided to make a simple test case with software and hardware. A LED is blinking, an up and down button allow you to change the blinking interval of the LED. It also listens to a serial UART input, parses the ASCII digits when it reads an newline, then it sets the blinking interval to that received number.
+
+Because all async frameworks for Rust currently support Arm-Cortex platforms nativity I have chosen a \verb|STM32 Nucleo H743ZI| microcontroller board to develop this test case on.
+
+\subsection{An Arduino beginning}
+Before I start writing Rust code I wanted to confirm my hardware setup to zero out any hardware bugs or miswiring. So I coded the first test case in C++ with the Arduino framework because I now that quite well. The Arduino framework is a C++ library originally developed for the Arduino AVR microcontrollers\cite{arduino-avr} but it has been ported to many platforms like the ARM Cortex STM32 platforms. After writing the Arduino program I had a baseline reference program to use as base for the other test cases.
+
+\subsection{Embedded Rust}
+Next I started with the pure Rust without async test case. This was needed because I needed to test the hardware with a plain Rust implementation first. This program became useful later because only \verb|Embassy| provides its own HAL layer. The rest of the async frameworks are just some async functions without extra features. So I could reuse the I/O code from the plain Rust test case for those tests as well.
+
+Rust frameworks are build quite differently then most C and C++ microcontrollers SDK's. Instead of generic global functions, all peripherals of the microcontroller can be found in a large tree of structs all with their own lifetimes to orchestrate the safe access of every feature.
+
+For example with the Arduino library you can easily turn a specific pin high with the following code:
+\begin{minted}[fontsize=\small]{cpp}
+#define PIN PE13
+pinMode(PIN, OUTPUT);
+digitalWrite(PIN, HIGH);
+\end{minted}
+
+In Rust the following code will mostly be seen:
+\begin{minted}[fontsize=\small]{rust}
+let dp = stm32h7xx_hal::stm32::Peripherals::take()
+  .unwrap();
+let ccdr = dp.RCC.constrain()
+  .freeze(dp.PWR.constrain().freeze(), &dp.SYSCFG);
+let gpioe = dp.GPIOE.split(ccdr.peripheral.GPIOE);
+let mut pin = gpioe.pe13.into_push_pull_output();
+pin.high();
+\end{minted}
+
+As you can see it requires a lot more code to do simple things, but in return it is very explicit with locking different hardware parts to different sections of your Rust code.
+
+Besides the totally different initialization of the hardware the I/O portion of the code was quite similar as the Arduino test case. After initialization the endless loop starts which checking every input button and the UART and updates the LED blinking state accordingly.
+
+\subsection{Embassy}
+The \verb|Embassy| framework is the largest and most popular of the frameworks I have investigated. It is used by are large community of Rust embedded developers and actively maintained.
+
+It is also the most different of the bunch. It is quite well vertically integrated (they create most of the support crates you will need when working with this framework). For example: you use the async portion of \verb|Embassy| but most likely you will also use their async Hardware Abstraction Layer (HAL). It is a more complete package in comparison to the other frameworks.
+
+The \verb|led_blink| async routine is quite easy to implement in \verb|Embassy|. This routine expects an pin identifier as input and creates an output pin from it, that we can toggle. After that we sleep until a timer interrupt of a specific duration wakes the processor and start the loop again:
+\begin{minted}[fontsize=\small]{rust}
+async fn led_blink(pin: AnyPin) {
+  let mut led = Output::new(pin,
+    Level::High, Speed::Low);
+  loop {
+    led.toggle();
+    Timer::after(
+      Duration::from_millis(interval)
+    ).await;
+  }
+}
+\end{minted}
+
+\verb|Embassy| has its own startup code and \verb|main| function so I could define our own async \verb|main| function:
+\begin{minted}[fontsize=\small]{rust}
+#[embassy_executor::main]
+async fn main(_spawner: Spawner) {
+  let p = embassy_stm32::init(
+    Default::default()
+  );
+  join(led_blink(p.PF15.degrade())).await;
+}
+\end{minted}
+
+In this example we join on the \verb|led_blink| function so that it runs forever, and the result is a blinking LED.
+
+\subsection{Async-on-Embedded}
+This async framework is quite minimal and abandoned by most of its developers, but it still works fine. It is a lot more simpler than \verb|Embassy| and provides only a async executor that you can use to run some async function in parallel.
+
+Because there is no \verb|wait| function, I created my own async function that waits for a specific period of time:
+\begin{minted}[fontsize=\small]{rust}
+async fn wait(timer: &MyTimer, duration: u32) {
+  let start_time: u32 = timer.counter();
+  loop {
+    if timer.counter() - start_time > duration {
+      return;
+    }
+    task::r#yield().await;
+  }
+}
+\end{minted}
+
+Then I used the \verb|wait| function in the \verb|led_blink| routine to blink the specific LED pin: 
+\begin{minted}[fontsize=\small]{rust}
+async fn led_blink(timer: &MyTimer,
+  mut led: Pin<'F', 15, Output>) -> ! {
+  loop {
+    wait(timer, interval).await;
+    led.toggle();
+  }
+}
+\end{minted}
+
+The \verb|main| function was also quite simple, like in this example I just spawn the async tasks and \verb|block_ on| the last one:
+\begin{minted}[fontsize=\small]{rust}
+#[entry]
+fn main() -> ! {
+  task::spawn(task1());
+  task::spawn(task2());
+  task::block_on(task3())
+}
+\end{minted}
+
+Async-on-Embedded is a nice framework but because it is only an executor you will need your own HAL to interact with other microcontroller devices. But it is common that microcontroller vendors provide those HAL's already.
+
+\subsection{Futures crate}
+The \verb|Futures| crate is very large collection of executors, but we can not use most of them because they depend of only the \verb|core| part of the Rust stdlib. Besides that, it is super limited and you will need to write almost all code yourself. At the point of that you are almost writing your own async framework.
+
+Without the stdlib the \verb|Futures| crate only provides some default traits like the Future trait that is also available in the core lib and some other essential things. I needed to write my own executors because all the default ones use the stdlib for allocation.
+
+I call the \verb|poll| function on a future to endlessly run it, until it returns a ready state with an output. So we block until the future is done,here is a simple Rust implementation:
+\begin{minted}[fontsize=\small]{rust}
+fn block_on<F>(mut future: F) -> F::Output
+where F: Future,
+{
+  let waker = noop_waker_ref();
+  let mut cx = Context::from_waker(waker);
+  loop {
+    match unsafe {Pin::new_unchecked(&mut future)}
+      .poll(&mut cx) {
+      Poll::Ready(output) => return output,
+      Poll::Pending => {}
+    }
+  }
+}
+\end{minted}
+
+Normally Rust async functions will sleep when they are pending until they are worker by the \verb|context|. A \verb|waker| impl will handle the waking procedure for an executor. The \verb|noop_waker| impl from the Futures create does nothing when it is woken. Because our executor is just an endless loop this will work fine. We need to create an instance of that \verb|noop_waker|, pin the future and poll it until it is ready and we return its value.
+
+We need to implement all the executors that we use, so after the \verb|block_on| executor we need to implement the \verb|join| and \verb|select| executors they work like the pseudocode given in the previous chapter. With these executors we can run our async tasks just like the Async-on-Embedded framework.
+
+\subsection{Self made async framework}
+When I was working on implementing the test case for the \verb|Futures| crate I realised that I almost had created my "own async framework". I only needed to create my own noop waker. A new \verb|noop_waker| can be created with the \verb|Waker::from_raw| function where we provide our own vtable with refs to some empty functions:
+\begin{minted}[fontsize=\small]{rust}
+fn noop_waker() -> Waker {
+  unsafe {
+    Waker::from_raw(...)
+  }
+}
+\end{minted}
+
+With this we can use our \verb|noop_waker| with our executors and now we have made a basic async framework. Because it doesn't sleep, it is not as efficient as an executor that sleeps and wakes when an interrupt happens. It is just an endless poll loop, it works but results in high processor usage.
+
+\subsection{Conclusion}
+I conducted a comprehensive comparison of multiple async frameworks using six distinct metrics. While I aimed for objectivity, it is worth noting that certain metrics, such as the syntax readability, can be subjective in nature:
+\begin{itemize}[noitemsep]
+    \item Execution speed: the general speed of the execution of the program (relative to the plain Rust implementation)
+    \item Code size: the final binary code size (in bytes)
+    \item Syntax readability: how clean the source code looks (from 1 tot 5)
+    \item Portability: how abstract the code base was setup (from 1 tot 5)
+    \item Completeness: how complete the async framework is (from 1 tot 5)
+    \item Community Support: how long ago the last commit was merged\footnote{
+The research on various async frameworks was completed in March 2023, which is prior to the expected publication date of this report} to the \verb|master| branch
+\end{itemize}
+
+I gathered metrics from two reference implementations and four different async frameworks. The results can be seen the following table.
+
+After careful consideration, I have decided to proceed with \verb|Embassy| as the chosen async framework. \verb|Embassy| has the largest community among the async frameworks, along with a professional codebase that provides a solid foundation for future development. However, I also appreciate the elegance of my own simple async executor framework. Its self-made components result in a compact code footprint, which I really like.
+
+\end{multicols}
+
+\begin{tabular}{|c|c|c|c|c|c|c|c|}
+\hline
+\textbf{Name} & \textbf{Async} & \textbf{Speed} & \textbf{Size} & \textbf{Syntax} & \textbf{Portability} & \textbf{Complete} & \textbf{Support} \\
+\hline
+Arduino (C++) & No & 1.25 & 28384 & 5 & 5 & 4 & Mar 2023 \\
+Plain Rust & No &  1 & 8256 & 3 & 3 & 5 & Mar 2023 \\
+\hline
+Embassy & Yes &  \textbf{0.9} & 15928 & \textbf{4} & \textbf{4} & \textbf{5} & \textbf{Mar 2023} \\
+Async-on-Embedded & Yes &  1.1 & 18592 & 4 & 3 & 3 & Mar 2021 \\
+Futures Crate & Yes &  1.2 & 8876 & 3 & 3 & 2 & Mar 2023 \\
+Self made & Yes &  1.2 & \textbf{8868} & 3 & 3 & 2 & - \\
+\hline
+\end{tabular}
+
+\newpage

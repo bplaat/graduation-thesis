@@ -1,0 +1,33 @@
+\section{Weather Station demo}
+
+\begin{multicols*}{2}
+ 
+I have developed a compact demo application to demonstrate the capabilities of the \verb|Embassy| framework on the Frenox platform FPGA. The application processes incoming JSON messages that contain real-time measurements of temperature, humidity and light intensity. When a message is validate it sends it to a laptop that runs some software that displays the measurements in a live chart. This whole system can be seen a simple Weather Station.
+
+\subsection{The design}
+Initially, I wanted to directly connect sensors to the FPGA's GPIO pins for data measurement. However, due to the company's justified concerns about protecting their expensive FPGA from electronic failures, this approach was deemed unfeasible.
+
+To bridge the gap between the sensors and the Frenox FPGA, I decided to incorporate a microcontroller. Given my prior experience with the Arduino Nano, I opted to utilize it for this purpose. The overall design of the weather station is as follows:
+
+\includegraphics[width=\linewidth]{images/demo/design.png}
+
+While it can be argued that the Frenox FPGA appears redundant in this demo, it still serves a crucial role in processing and validating incoming JSON messages. In many applications at Technolution, such as encryption network devices, security and safety are of high importance. By utilizing their own processor and controlling their entire software stack with Rust, the Frenox FPGA ensures these guarantees.
+
+\subsection{Slave microcontroller}
+The Arduino Nano, equipped with an Atmega 328p AVR microcontroller, serves as the slave microcontroller in this setup. It is connected to an AM2320 sensor, which utilizes the I$^2$C protocol for temperature and humidity measurements. A simple Light Dependent Resistor (LDR) is also available, its voltage is measured using the ADC on the microcontroller board. I decided to program the microcontroller using the Arduino framework in C++ since the support for Rust on AVR platforms is still in the experimental. 
+
+\subsection{Rust async on Frenox FPGA}
+The UART TX of the Arduino microcontroller is connected to the RX wire of the Frenox FPGA. A direct connection is not possible because this Arduino Nano uses 5V digital signals and the FPGA 1,8V so a voltage divider is required. After some calculations I used a resistor of 10KΩ and 18KΩ
+
+The Rust program it self is  straight forward it reads the message from RX wire to a buffer. Validates it and writes it to TX wire, which is connected to the laptop where the Node.js server reads the incoming JSON message. When a message is not valid the Frenox will not pass it up.
+
+\subsection{Live web charts}
+To visualize the measurements, I utilized code from a previous workshop\cite{bplaat-workshop} I gave at school. The workshop focused on creating a simple Weather Station with an ESP8266. In the initial example, participants were required to send HTTP requests to add measurements to the server. I added the ability to add measurements by reading the serial port in the Node.js server for incoming JSON lines.
+
+The incoming measurements are then sent with a websocket message to the connected website. The website displays them in a live chart:
+
+\includegraphics[width=\linewidth]{images/demo/chart-screenshot.png}
+
+Because the website is in live connection with the server the chart will automatically update when new measurements are received by the server.
+
+\end{multicols*}

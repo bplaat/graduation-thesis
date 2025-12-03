@@ -1,0 +1,83 @@
+% Use XeLaTeX it has full Unicode support as it should
+\documentclass{article}
+\usepackage[english]{babel}
+\usepackage{parskip}
+\usepackage{hyperref}
+\usepackage{fullpage}
+\usepackage{minted}
+\usepackage{graphicx}
+\usepackage{titling}
+\usepackage{multicol}
+\usepackage{enumitem}
+\renewcommand\maketitlehooka{\null\mbox{}\vfill}
+\renewcommand\maketitlehookd{\vfill\null}
+
+\title{Async Rust on Embedded RISC-V Systems \\
+Graduation thesis}
+\author{Bastiaan van der Plaat (0983259)}
+\date{June 2023}
+
+\begin{document}
+
+% Title page
+\begin{titlingpage}
+
+\maketitle
+
+\begin{center}
+\verb|CMI-TI-TINAFS04|
+
+Lecturers at Rotterdam University of Applied Sciences:
+
+Marco Stefancich \& Anne de Gier
+\end{center}
+\vfill
+
+\begin{multicols}{2}
+\begin{center}
+
+% Technolution logo
+\href{https://www.technolution.com/}{\includegraphics[width=\linewidth]{images/logos/technolution.png}}
+
+\href{https://www.technolution.com/}{https://www.technolution.com/}
+
+% Rust Ferris logo
+\href{https://www.rust-lang.org/}{\includegraphics[width=\linewidth]{images/logos/ferris.png}}
+
+\href{https://www.rust-lang.org/}{https://www.rust-lang.org/}
+
+\end{center}
+\end{multicols}
+
+\end{titlingpage}
+\pagenumbering{gobble}
+\newpage
+
+\pagenumbering{arabic}
+
+% Sections
+\include{sections/abstract}
+\include{sections/preface}
+
+% Table of Contents
+\begin{multicols*}{2}
+
+\tableofcontents
+
+\end{multicols*}
+
+% Sections
+\include{sections/background}
+\include{sections/rust}
+\include{sections/async}
+\include{sections/research}
+\include{sections/riscv}
+\include{sections/porting}
+\include{sections/demo}
+\include{sections/conclusion}
+
+% References
+\bibliographystyle{unsrt}
+\bibliography{references}
+
+\end{document}

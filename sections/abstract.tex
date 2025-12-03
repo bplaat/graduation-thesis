@@ -1,0 +1,12 @@
+\section{Abstract}
+More and more companies are using Rust for embedded development because it gives many security benefits over C programming. Many embedded systems applications use a Real Time Operating System (RTOS) for scheduling multiple tasks in parallel. This works well but has some drawbacks, because many RTOS require a memory management unit (MMU) and can increase the memory usage and code size of your firmware.
+
+The async Rust language feature can provide a new leaner and simplified way to conduct concurrency through multiple tasks. Rust async is a language feature that can be used together with an async framework to create async programs in Rust. We can not use this language feature without such framework.
+
+Every computer processor has a specific language of instructions that it executes. Their are different Instruction Set Architectures (ISA's) in use across many different device categories. RISC-V is a new open source ISA that can be used to create new computer processors without paying royalties to companies alike of Intel, AMD or ARM. Technolution has created the Frenox RISC-V platform for their own applications.
+
+There are multiple Rust async frameworks available for embedded users. In this internship I have research them, and after comparing them with the criteria of: speed, code size, syntax readability, portability and completeness. The \verb|Embassy| framework and the \verb|ufmt| formatting library where chosen to port to the Frenox RISC-V platform. I have implemented various \verb|Embassy| features to get them working on the Frenox processor.
+
+In the end I have create a Weather Station demo application to showcase what is possible with async Rust development for microcontroller devices with \verb|Embassy|. Because of the many safety features that Rust provides embedded code can be written more safely than in comparison to C, and the async language features gives the a new way to write concurrent code in a lean way.
+
+\newpage
